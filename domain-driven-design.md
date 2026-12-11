@@ -89,6 +89,7 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | All contexts ← Autheo | **Conformist** | Downstream contexts take `sub`, `role` and `permission` claims as given, and authorise against the shared permission catalogue. |
 | Autheo → Learning | **Conformist** | Learning takes the `sub` and `community_id` claims as given. Learning has no other dependency on another context. |
 | Tool Library → Autheo | **Customer/Supplier** (Tool Library is the supplier) | `GET /internal/members/community?subject=` with an `X-Internal-Api-Key` header. Autheo uses it to put `community_id` into the token. Tool Library is the **source of truth for community membership**. |
+| Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Planned (ADR 0001; not yet implemented): `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
 | Autheo ← Identity | **Customer/Supplier** (Autheo is the supplier) | Identity runs the email-change confirmation, then calls Autheo's internal `change-email`. Autheo owns credentials and email. |
 | Communities → others | **Separate Ways (implicit reference)** | `CommunityId` appears in every tenant-scoped aggregate as an opaque `int`, but nothing checks it against Communities at runtime. |
 | Tool Library internal: auth subject ↔ Member | **Anti-Corruption Layer** | The `MemberAccounts` table maps the external `sub` (UUID) to the local `MemberId` (int), through `CurrentMemberResolver`. |
@@ -104,6 +105,8 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | `Volunteer.MemberId` | Soup Kitchen | int | Local reference. *Model tension: it is not linked to `sub` or checked against the caller.* |
 | `community_id` claim | All tenant contexts | int | Active tenant. It **must** come from the signed token, and services must **never** fall back to community 1 when it is missing. |
 | `mbr` claim | — | — | **Retired** in Nov 2026. It was never consumed and had the wrong type. |
+
+A role grant is (`sub`, community, role). Identity owns it. See [ADR 0001](docs/adr/0001-iam-authority.md).
 
 **Rule: users are not members.** A *User* is someone who can log in. A *Member* is someone a community trusts to borrow. Becoming a member is a domain process (request, verification, approval), not something that comes with an account.
 
@@ -304,7 +307,7 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
   - **Reuse detection:** presenting a revoked token revokes every descendant in the chain.
   - Rotation is a conditional update, so two concurrent refreshes cannot fork the chain.
 - **PasswordResetToken:** hashed, valid for 1 hour, single use. Earlier tokens are revoked when a new one is requested. The flow resists account enumeration.
-- **Registration** always assigns the `Regular` role.
+- **Roles:** the token `role` claim comes from `Users.RoleName` today. ADR 0001 moves the role to the role grants of Identity. Status: decided, not yet implemented. After the migration, `RoleName` is removed and registration assigns no grant. See [ADR 0001](docs/adr/0001-iam-authority.md).
 - **Published Language:** the JWT contract (see §3).
 
 ## 8. Identity context (generic: profile and administration)
@@ -314,12 +317,10 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
   - audit fields (Created/Updated At/By);
   - **suspension** (`Suspend(until ≤ 365 days, reason, by)` and `Reinstate(by)`);
   - soft delete.
-- **Role (AR):** a name plus a set of permission strings, stored in `roles_permissions`. It is assigned through `user_roles`.
+- **Role (AR):** a name plus a set of permission strings, stored in `roles_permissions`. A role grant is (`sub`, community, role). `user_roles` carries a community id (null for a platform grant) and is the role-grant store. See [ADR 0001](docs/adr/0001-iam-authority.md).
 - **PendingEmailChange:** a hashed token with a 24-hour lifetime. On confirmation, Identity calls Autheo.
 - *Model tensions:*
-  - Two IAM models exist side by side and do not feed each other:
-    - Identity's roles and suspensions never reach Autheo's token issuing;
-    - the token's permissions come from the static `RolePermissions` map in `tsqr-common`.
+  - Two IAM models exist side by side today. Identity is the one authority. Autheo reads grants and suspension from Identity at token issue. Status: decided, not yet implemented. See [ADR 0001](docs/adr/0001-iam-authority.md).
   - Profile updates create a new object and upsert it, so the aggregate is not reloaded.
 
 ## 9. Support context (generic)
@@ -364,7 +365,7 @@ tools.manage        tools.operate         loans.manage
 communities.manage  geography.manage      support.manage
 ```
 
-Roles map to these permissions (see `townsquare.md` §3.4). Services check **permissions**, not roles. The Tool Library adds a second layer, **ownership**: a caller may act only on their own reservations and loans unless they hold the staff permission (`AccessGuard`).
+A role grant is (`sub`, community, role). The permissions in a token are the union of the permissions of the role grants in the active community and the platform grants. See [ADR 0001](docs/adr/0001-iam-authority.md). Roles map to these permissions (see `townsquare.md` §3.4). Services check **permissions**, not roles. The Tool Library adds a second layer, **ownership**: a caller may act only on their own reservations and loans unless they hold the staff permission (`AccessGuard`).
 
 ### 10.3 Tactical building blocks used everywhere
 - **`Result` / `Result<T>`** with typed `ValidationError`, `NotFoundError` and `DomainError`. Invariant failures are values, not exceptions.
@@ -408,7 +409,7 @@ Roles map to these permissions (see `townsquare.md` §3.4). Services check **per
 3. **Add a Notifications context** that consumes `NextInLine`, `PickupReminder`, `ReturnReminder` and `LoanOverdue` through the outbox. This gives the outbox its first real producer and consumer.
 4. **Guard the supporting state machines** (Community, Event, Guest, Volunteer), and enforce event capacity inside the `Event` aggregate.
 5. **Make tenancy part of the model.** The tenant should be an immutable property of an aggregate, set by its factory from the token and never changed by an update. Add a repository-level tenant filter.
-6. **Unify IAM.** Either Autheo issues claims from Identity's roles, permissions and suspension state (fed by integration events), or Identity becomes the role authority and Autheo queries it. Today there are two sources of truth.
+6. **Unify IAM.** Decided: Identity is the role authority, and Autheo queries it at token issue. Role grants are community-scoped. See [ADR 0001](docs/adr/0001-iam-authority.md). Revisit an event-fed projection in Autheo when the outbox has its first consumer.
 7. **Decide who owns membership.** Communities defines the tenant while the Tool Library owns "who belongs". As the soup kitchen and other mutual-aid features grow, consider a **Membership** context, or move membership into Communities, so that soup-kitchen volunteers and tool-library members are the same verified neighbours.
 8. **Finish the shared kernel** (`Entity`, `AggregateRoot`, `ValueObject` and the UoW contract in `tsqr-common`) so the building blocks above stop being copied between services.
 
