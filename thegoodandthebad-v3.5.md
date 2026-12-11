@@ -68,6 +68,7 @@
   - The tool-lib `MembershipType` (Admin, LocationCoordinator ...) in `MembershipRecord` is used by `MemberVerificationService.CanVerifyMember`.
   - Roles are global. A LocationCoordinator is coordinator of every community, so V3-7 follows.
 - **Fix:** Make identity the one authority for identity and access management (IAM). Define a role grant as (user `sub`, community, role). Put the permissions of the active community in the token. Write an Architecture Decision Record (ADR) first.
+- **Decision:** [ADR 0001](docs/adr/0001-iam-authority.md).
 - **Absorbs:** R3-11. It is the root cause of V3-7.
 
 <a id="d-2"></a>
