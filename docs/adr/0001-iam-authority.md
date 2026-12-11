@@ -50,7 +50,7 @@ The pattern is Customer/Supplier between `autheo` (customer) and `identity` (sup
 
 A role grant is the triple (user `sub`, community id, role).
 
-- The community id is an integer (DDD document §10.1). A null community id means a **platform grant**. Only the role `Admin` can be a platform grant.
+- The community id is an integer (DDD document §10.1). A null community id means a **platform grant**. Only the role `Admin` can be a platform grant. Only a platform grant can carry a platform permission (a permission with the prefix `platform.`, for example `platform.communities.manage`). `identity` refuses to add a platform permission to a role that has a community-scoped grant.
 - The triple is unique. A user can hold many grants, also in many communities.
 - A role definition is global: a role name maps to a set of permission strings. A grant is scoped.
 - Every signed-in user has the implicit baseline role `Regular` in the active community. No stored grant is needed for it. Stored grants exist for `Repairman`, `LocationCoordinator` and `Admin`.
@@ -62,8 +62,8 @@ A role grant is the triple (user `sub`, community id, role).
 2. `autheo` resolves the active community as today (the Tool Library resolver, until D-2). A login or refresh request can send an optional `community_id`. `autheo` accepts it only if the user belongs to that community.
 3. `autheo` binds the refresh token to the chosen community. A switch of community is a new token, not an edit of the old one.
 4. `autheo` asks `identity` for the grants of (`sub`, active community) and for the platform grants.
-5. The `permission[]` claims are the union of the permissions of the roles in these grants and the permissions of the baseline role `Regular`.
-6. The `role` claim stays for display and for the contract. It holds the highest-ranked role of these grants. The order is `Admin`, `LocationCoordinator`, `Repairman`, `Regular`. No service authorises on it.
+5. The `permission[]` claims are the union of the permissions of the roles in these grants and the permissions of the baseline role `Regular`. A permission with the prefix `platform.` comes only from a platform grant, so a platform permission in the token proves a platform grant.
+6. The `role` claim stays for display and for the contract. It holds the highest-ranked role of these grants. The order is `Admin`, `LocationCoordinator`, `Repairman`, `Regular`. No service authorises on it, and no service branches on the role name.
 7. If the token has no `community_id`, only platform grants apply. Tenant endpoints return 403 (domain rule 2).
 
 ## Fate of the four role models
@@ -72,7 +72,7 @@ A role grant is the triple (user `sub`, community id, role).
 |---|---|
 | `autheo` `RoleName` | Removed from `User` after the migration. `autheo` keeps credentials only. Registration assigns no grant. |
 | `identity` `Role`, `roles_permissions`, `user_roles` | Kept and extended. `user_roles` carries `community_id`. It is the role-grant store. |
-| Static `RolePermissions` in `tsqr-common` | Becomes seed data that creates the default roles in `identity`. It leaves the runtime path. The S-2 fallback in `PermissionAuthorizationHandler` is removed after one refresh-token lifetime (7 days). The permission catalogue (`Permissions.All`) stays in `tsqr-common`. |
+| Static `RolePermissions` in `tsqr-common` | Becomes seed data that creates the default roles in `identity`. It leaves the runtime path. The S-2 fallback in `PermissionAuthorizationHandler` has two steps. Step 1 is a precondition of tsqr-autheo#26: if the token has any `permission[]` claim, the handler ignores the role map. Step 2 removes the fallback after one refresh-token lifetime (7 days). The permission catalogue (`Permissions.All`) stays in `tsqr-common`. |
 | Tool-lib `MembershipType` | Stays in the Tool Library. It is a member category for circulation policy, not an access role. `MemberVerificationService.CanVerifyMember` checks a permission from the token (for example `members.manage`), not the membership type. |
 
 ### Migration
@@ -80,7 +80,7 @@ A role grant is the triple (user `sub`, community id, role).
 The migration has two steps. Each service has its own database, so no script reads the database of another service.
 
 1. An additive, idempotent script `NN-identity-role-grants.sql` in `tsqr-deploy/infra` (next free number) adds the nullable `community_id` column to `user_roles`. It adds a unique constraint on (`sub`, `community_id`, role). It does not drop `Users.RoleName`.
-2. A one-time backfill seeds the grants. It runs as an application-level job or an internal endpoint of identity. Autheo exports (`sub`, `RoleName`) for each user whose `RoleName` is not `Regular`, and calls identity. `Admin` becomes a platform grant. The other roles become a grant in the current community of the user. The job gets that community from the existing Tool Library resolver.
+2. A one-time backfill seeds the grants. It runs as an application-level job or an internal endpoint of identity. Autheo exports (`sub`, `RoleName`) for each user whose `RoleName` is not `Regular`, and calls identity. `Admin` becomes a platform grant. The other roles become a grant in the current community of the user. The job gets that community from the existing Tool Library resolver. If the resolver returns no community or fails, the job creates no grant for that user. It writes the `sub` to a report for manual review. It never uses a default community, and it never falls back to community 1. If the resolver fails with an error, the job stops. It does not skip the user and continue.
 
 The backfill must finish before the S-2 fallback is removed and before autheo#26 is switched on.
 
@@ -88,14 +88,14 @@ The backfill must finish before the S-2 fallback is removed and before autheo#26
 
 A grant is bound to one community. The token of a coordinator of community A carries `community_id` A. Its permissions come from the grant of community A only.
 
-The communities service compares the target community id with the `community_id` claim on update (tsqr-communities#29). A platform grant is the only way to edit any community.
+The communities service allows an update if (target id equals the `community_id` claim AND the token has `communities.manage`) OR the token has `platform.communities.manage`. Only a platform grant can carry `platform.communities.manage`, so a coordinator edits only the own community. A platform `Admin` edits any community. The check uses permissions only, never the role claim (tsqr-communities#29). `platform.communities.manage` is added to the catalogue in `tsqr-common`.
 
 ## Consequences
 
 **Good**
 
 - One place changes a role.
-- A removed permission takes effect at the next token (the access token lifetime).
+- After S-2 step 2 ships in every service, a removed permission takes effect at the next token (the access token lifetime). Before that, the static map can still grant it.
 - Grants are community-scoped. V3-7 and the S-2 widening close.
 
 **Bad**
@@ -110,8 +110,8 @@ Each item is a separate issue. None is part of the pull request for this ADR.
 
 - tsqr-autheo#26: token permissions from the grants of `identity`.
 - `identity`: the grants endpoint and the migration script.
-- `tsqr-common`: remove the S-2 fallback and increase the package version.
-- tsqr-communities#29: compare `community_id` on update.
+- `tsqr-common`: add `platform.communities.manage` to the catalogue, implement S-2 step 1, then S-2 step 2, and increase the package version.
+- tsqr-communities#29: allow an update by the rule in the section "Root cause of V3-7".
 - Tool Library: `CanVerifyMember` by permission.
 - `autheo`: suspension check at token issue.
 - Documents: update `JWT-CONTRACT.md` for the optional `community_id` request field, and `townsquare.md` §3.4 for the role model.
