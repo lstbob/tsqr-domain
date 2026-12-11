@@ -77,7 +77,12 @@ A role grant is the triple (user `sub`, community id, role).
 
 ### Migration
 
-The migration is additive and idempotent. A script `NN-identity-role-grants.sql` in `tsqr-deploy/infra` (next free number) adds the `community_id` column to `user_roles`. It seeds one grant for each existing user whose `RoleName` is not `Regular`. `Admin` becomes a platform grant. The other roles become a grant in the current community of the user (from the Tool Library). The migration does not drop `Users.RoleName`.
+The migration has two steps. Each service has its own database, so no script reads the database of another service.
+
+1. An additive, idempotent script `NN-identity-role-grants.sql` in `tsqr-deploy/infra` (next free number) adds the nullable `community_id` column to `user_roles`. It adds a unique constraint on (`sub`, `community_id`, role). It does not drop `Users.RoleName`.
+2. A one-time backfill seeds the grants. It runs as an application-level job or an internal endpoint of identity. Autheo exports (`sub`, `RoleName`) for each user whose `RoleName` is not `Regular`, and calls identity. `Admin` becomes a platform grant. The other roles become a grant in the current community of the user. The job gets that community from the existing Tool Library resolver.
+
+The backfill must finish before the S-2 fallback is removed and before autheo#26 is switched on.
 
 ## Root cause of V3-7
 

@@ -89,7 +89,7 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | All contexts ← Autheo | **Conformist** | Downstream contexts take `sub`, `role` and `permission` claims as given, and authorise against the shared permission catalogue. |
 | Autheo → Learning | **Conformist** | Learning takes the `sub` and `community_id` claims as given. Learning has no other dependency on another context. |
 | Tool Library → Autheo | **Customer/Supplier** (Tool Library is the supplier) | `GET /internal/members/community?subject=` with an `X-Internal-Api-Key` header. Autheo uses it to put `community_id` into the token. Tool Library is the **source of truth for community membership**. |
-| Autheo → Identity | **Customer/Supplier** (Identity is the supplier) | `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
+| Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Planned (ADR 0001; not yet implemented): `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
 | Autheo ← Identity | **Customer/Supplier** (Autheo is the supplier) | Identity runs the email-change confirmation, then calls Autheo's internal `change-email`. Autheo owns credentials and email. |
 | Communities → others | **Separate Ways (implicit reference)** | `CommunityId` appears in every tenant-scoped aggregate as an opaque `int`, but nothing checks it against Communities at runtime. |
 | Tool Library internal: auth subject ↔ Member | **Anti-Corruption Layer** | The `MemberAccounts` table maps the external `sub` (UUID) to the local `MemberId` (int), through `CurrentMemberResolver`. |
@@ -300,14 +300,14 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
 
 ## 7. Autheo context (generic: authentication)
 
-- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 100k iterations), FullName, IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address.
+- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 100k iterations), FullName, `RoleName` (Regular, Repairman, LocationCoordinator or Admin), IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address.
 - **RefreshToken (AR):** stores only the SHA-256 hash.
   - `Rotate()` links each token to its replacement (`ReplacedByTokenHash`).
   - `Revoke(reuseDetected)` is idempotent and keeps the original audit fields.
   - **Reuse detection:** presenting a revoked token revokes every descendant in the chain.
   - Rotation is a conditional update, so two concurrent refreshes cannot fork the chain.
 - **PasswordResetToken:** hashed, valid for 1 hour, single use. Earlier tokens are revoked when a new one is requested. The flow resists account enumeration.
-- **Roles** move to the role grants of Identity. The `RoleName` on `User` is removed after the migration, and registration assigns no grant. See [ADR 0001](docs/adr/0001-iam-authority.md).
+- **Roles:** the token `role` claim comes from `Users.RoleName` today. ADR 0001 moves the role to the role grants of Identity. Status: decided, not yet implemented. After the migration, `RoleName` is removed and registration assigns no grant. See [ADR 0001](docs/adr/0001-iam-authority.md).
 - **Published Language:** the JWT contract (see §3).
 
 ## 8. Identity context (generic: profile and administration)
