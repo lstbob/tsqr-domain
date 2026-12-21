@@ -1,7 +1,9 @@
 # TownSquare (TSQR): the domain model, from a DDD point of view
 
+> Checked against the code on `develop` on 2026-12-21. For diagrams, start with [the domain guide](guide/README.md).
+
 > **Scope:** how the TownSquare platform is modelled using Domain-Driven Design. It covers subdomains, bounded contexts, the context map, aggregates, invariants, state machines, domain events, consistency and the ubiquitous language.
-> It describes the model **as it exists in code on 2026-11-19**. Where the code and the intended model differ, this document says so in *Model tension* notes.
+> It describes the model **as it exists in code on 2026-12-21**. Where the code and the intended model differ, this document says so in *Model tension* notes.
 > For the business view see [`townsquare.md`](./townsquare.md). For defects see [`thegoodandthebad-v2.md`](./thegoodandthebad-v2.md).
 
 ---
@@ -88,8 +90,8 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | Autheo → all contexts | **Open Host Service + Published Language** | Signed JWT. The contract is in `tsqr-autheo/docs/JWT-CONTRACT.md` and covered by a contract test. |
 | All contexts ← Autheo | **Conformist** | Downstream contexts take `sub`, `role` and `permission` claims as given, and authorise against the shared permission catalogue. |
 | Autheo → Learning | **Conformist** | Learning takes the `sub` and `community_id` claims as given. Learning has no other dependency on another context. |
-| Tool Library → Autheo | **Customer/Supplier** (Tool Library is the supplier) | `GET /internal/members/community?subject=` with an `X-Internal-Api-Key` header. Autheo uses it to put `community_id` into the token. Tool Library is the **source of truth for community membership**. |
-| Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Planned (ADR 0001; not yet implemented): `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
+| Communities → Autheo | **Published Language** (planned producer) | Autheo keeps its own `community_memberships` table and consumes `MemberJoinedCommunity` and `MemberLeftCommunity` (`tsqr-autheo.community-membership`). No service publishes these events yet; the deploy scripts fill the table. Autheo no longer calls the Tool Library for the community. |
+| Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Autheo side implemented behind `Identity:UseRoleGrants` (off by default, ADR 0001); the Identity endpoint is not implemented yet: `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
 | Autheo ← Identity | **Customer/Supplier** (Autheo is the supplier) | Identity runs the email-change confirmation, then calls Autheo's internal `change-email`. Autheo owns credentials and email. |
 | Communities → others | **Separate Ways (implicit reference)** | `CommunityId` appears in every tenant-scoped aggregate as an opaque `int`, but nothing checks it against Communities at runtime. |
 | Tool Library internal: auth subject ↔ Member | **Anti-Corruption Layer** | The `MemberAccounts` table maps the external `sub` (UUID) to the local `MemberId` (int), through `CurrentMemberResolver`. |
@@ -130,10 +132,11 @@ InventoryItem (AR) ─────── one physical copy: "which drill"
 
 Loan (AR) ─────────────── one borrowing of one copy by one member
   • MemberId, ItemId, CheckoutDate, DueDate, Status
-  • LateFeePerDay (copied from Policy at checkout), RenewalCount, Fine
+  • LateFeePerDay (copied from Policy at checkout), RenewalCount, FineAccrued, ReturnReminderSentAt
 
 Reservation (AR) ──────── one place in an item's queue
   • MemberId, ItemId, QueuePosition, ReservationDate, ExpiryDate, Status
+  • PickupReminderSentAt
 
 Member (AR) ───────────── a borrower in one community
   • Status, MembershipType, AccessRequestStatus, Identification (VO)
@@ -142,6 +145,10 @@ Member (AR) ───────────── a borrower in one community
 
 Policy (AR) ───────────── lending rules for (ToolType, Location?)
   • LateFeePerDay, MaxLoanDurationDays, MaxRenewalCount, MaxLoanReservationDays
+
+FineAccount (AR) ──────── the fine ledger of one member
+  • MemberId, CommunityId, Currency, Balance
+  └─ FineLedgerEntry (Accrued, Paid or Waived; one accrual per loan)
 ```
 
 **Key modelling decision: the record/copy split.** `Tool` and `InventoryItem` are separate aggregates. This is the same split public library systems such as Koha use between bibliographic record and item. Queues and scarcity relate to the *kind* of thing, while loans and repairs happen to a *specific copy*.
@@ -156,49 +163,59 @@ Policy (AR) ───────────── lending rules for (ToolType,
 
 ### 4.3 State machines (enforced inside aggregate methods, which return `DomainError`)
 
-**InventoryItem.Status**
+**Reservation.Status**
 ```
-              Reserve()                Loan()
- Available ───────────► Reserved ───────────► Loaned
-    ▲  │                                        │
-    │  │ Loan()                                 │ Return(condition)
-    │  └────────────────────────────────────────┤
-    │◄──────────────────────────────────────────┘
-    │
-    │ CompleteRepair()        MarkForRepair()
-    └──────────── UnderMaintenance ◄──────────── (any state with no open repair)
-
- any state except Lost ── MarkAsLost() ──► Lost   (terminal; the holder is cleared)
+Create() ──► Pending ──ConfirmPickup()──► Confirmed ──Activate()──► Active ──Complete()──► Completed
+Pending or Confirmed ──Expire(now), when now ≥ ExpiryDate──► Cancelled
+Any state except Cancelled and Completed ──Cancel()──► Cancelled
+Any open state ──CompleteOnLoan(), when the member borrows the item──► Completed
+MoveUpInQueue(): QueuePosition-- (never below 1)
 ```
 
-**MaintenanceRecord:** Reported → InProgress (`StartWork`) → Completed (`Complete`). `CompleteRepair` on the item starts the work automatically if needed.
+**Loan.Status**
+```
+Create() ──► Active
+Active ──EndLoan(date on or before DueDate)──► Returned
+Active ──EndLoan(date after DueDate)──► Overdue
+Active ──MarkNotReturned()──► NotReturned
+Active ──MarkItemLost()──► Lost
+Active ──Renew()──► Active     (adds MaxLoanDurationDays to DueDate; at most MaxRenewalCount renewals)
+```
+Status values: Active, Returned, Overdue, Canceled, Lost, NotReturned. No aggregate method sets Canceled. RemindReturn() works only on an Active loan, once per loan.
 
-**Loan**
+**InventoryItem.Status (ItemStatus)**
 ```
- Active ── Renew() [RenewalCount < policy.MaxRenewalCount] ──► Active (due date extended)
- Active ── EndLoan(date ≤ DueDate) ──► Returned
- Active ── EndLoan(date > DueDate) ──► Overdue  + Fine = ceil(days late) × LateFeePerDay
-                                                + LoanOverdueDomainEvent
+Reserve() ──► Reserved                 (from Available)
+ReleaseHold() ──► Available            (from Reserved)
+Loan() ──► Loaned                      (from Available or Reserved; refused while under repair)
+Return() ──► Available                 (from Loaned only; raises ToolReturnedEvent)
+MarkForRepair() ──► UnderMaintenance   (from any state except Loaned and Lost)
+CompleteRepair() ──► Available         (raises ToolRepairedEvent)
+MarkAsLost() ──► Lost                  (raises ItemLostDomainEvent)
 ```
+Status values: Available, Reserved, Loaned, UnderMaintenance, Lost.
 
-**Reservation**
-```
- Pending ─ConfirmPickup()─► Confirmed ─Activate()─► Active ─Complete()─► Completed
-    └───────────────┬──────────────┬─────────────────┘
-                    └── Cancel() ──► Cancelled        (from any non-terminal state)
- MoveUpInQueue(): QueuePosition-- (never below 1)
-```
+**MaintenanceRecord:** Reported → InProgress (`StartWork`) → Completed (`Complete`); Reported or InProgress → Cancelled (`Cancel`). `CompleteRepair` on the item starts the work automatically if needed.
 
-**Member**
+**Member.Status (MemberStatus)**
 ```
- AccessRequest:  NotSet/Denied ─RequestAccess(identification)─► Pending
-                 Pending ─ApproveAccess()─► Approved (also calls Verify → Active)
-                 Pending ─DenyAccess()──► Denied
+Verify() ──► Active                    (raises MemberVerifiedEvent)
+Suspend() ──► Suspended
+Reinstate() ──► Active                 (from Suspended only)
+Ban() ──► Banned
+```
+Status values: Active, Suspended, Banned.
 
- Status:         Active ⇄ Suspended (Suspend / Reinstate: only from Suspended)
-                 any ─Ban()─► Banned   (intended to be terminal)
-```
 *Model tension:* `Suspend()` does not guard against `Banned`. Banned → Suspended → Active is therefore possible, and the "Banned is terminal" invariant leaks.
+
+**Access request (AccessRequestStatus)**
+```
+RequestAccess() ──► Pending            (not when already Pending or Approved)
+Pending ──ApproveAccess()──► Approved     (also calls Verify → Active)
+Pending ──DenyAccess()──► Denied
+```
+
+All transitions are guarded in aggregate methods that return `DomainError`.
 
 ### 4.4 Invariants
 
@@ -225,25 +242,28 @@ Policy (AR) ───────────── lending rules for (ToolType,
 
 | Event | Raised by | Reaction (handler) |
 |---|---|---|
-| `InventoryItemRequiredEvent` | Register-tool use case | Creates the first InventoryItem for a newly registered Tool |
-| `LoanCreatedDomainEvent` | `Loan.Create` | `InventoryItem.Loan(member)` |
-| `ReservationCreatedDomainEvent` | `Reservation.Create` | Reserves the item if this is position 1 and the item is Available |
-| `ReservationCancelledEvent` | `Reservation.Cancel` | Shifts the queue and notifies the next in line |
-| `NextInLineNotificationEvent` | `Reservation.NotifyNextInLine` | Reserves the item for that member if it is Available |
-| `PickupReminderEvent` | `Reservation.ConfirmPickup` | Reserves the item if it is Available |
-| `ToolReturnedEvent` | `InventoryItem.Return` | Notifies the next in line |
-| `ToolMarkedForRepairEvent` | `InventoryItem.MarkForRepair` | Cancels pending and confirmed reservations, which in turn triggers queue shifts |
-| `ToolRegisteredEvent`, `ItemLoanedDomainEvent`, `LoanOverdueDomainEvent`, `ReservationConfirmedEvent`, `ToolRepairedEvent`, `MemberVerifiedEvent` | the respective aggregates | Audit log only |
-| `ReturnReminderEvent` | *never raised* | No-op |
+| `ReservationCreatedDomainEvent` | `Reservation.Create` | `InventoryItem.Reserve` |
+| `ReservationCancelledEvent` | `Reservation.Cancel` | `InventoryItem.ReleaseHold`, notify next in line |
+| `ReservationExpiredEvent` | `Reservation.Expire` | `InventoryItem.ReleaseHold`, notify next in line |
+| `NextInLineNotificationEvent` | `Reservation.NotifyNextInLine` | `InventoryItem.Reserve` for the next member |
+| `PickupReminderEvent` | `Reservation.ConfirmPickup` | `InventoryItem.Reserve` |
+| `LoanCreatedDomainEvent` | `Loan.Create` | `InventoryItem.Loan` |
+| `ItemLoanedDomainEvent` | `InventoryItem.Loan` | completes the borrower's open reservation (`CompleteOnLoan`) |
+| `ToolReturnedEvent` | `InventoryItem.Return` | `Loan.EndLoan` (fine if late), notify next in line |
+| `LoanOverdueDomainEvent` | `Loan.EndLoan`, `Loan.MarkNotReturned`, `Loan.MarkItemLost` | `FineAccount.Accrue` (fine ledger) |
+| `ToolMarkedForRepairEvent` | `InventoryItem.MarkForRepair` | cancels open reservations |
+| `ItemLostDomainEvent` | `InventoryItem.MarkAsLost` | `Loan.MarkItemLost`, cancels open reservations |
+| `PickupDueReminderEvent` | `Reservation.RemindPickup` | outbox: integration event `tool-library.pickup-due-reminder` |
+| `ReturnReminderEvent` | `Loan.RemindReturn` | outbox: integration event `tool-library.return-reminder` |
+| `InventoryItemRequiredEvent` | register-tool use case | creates the first InventoryItem |
+| `ToolRegisteredEvent`, `ReservationConfirmedEvent`, `ToolRepairedEvent`, `MemberVerifiedEvent` | aggregates | audit log only |
 
-*Model tension: "notification" events change state but do not notify anyone.* No notification context or transport exists yet. A future **Notifications** context would subscribe to these events.
-
-*Model tension: Return does not end the Loan.* `InventoryItem.Return` raises `ToolReturnedEvent`, but nothing closes the matching `Loan` or calculates its fine. This is the most important missing link in the core model (see Round 3, R3-1).
+Reminders now leave the context: `PickupDueReminderEvent` and `ReturnReminderEvent` go to the outbox as `tool-library.pickup-due-reminder` and `tool-library.return-reminder`. No consumer exists yet. The scheduled `ReservationExpiryProcessManager` raises them once per reservation or loan, 1 day before the date.
 
 ### 4.7 Consistency model
 - **One aggregate per command, with side effects through events.** Each use case loads and saves one root and raises events. `DomainEventOrchestrator` dispatches handlers **before commit and inside the same transaction**, in passes up to depth 16, collecting any aggregates the handlers modify. If any handler fails, the whole transaction rolls back. This is the eShopOnContainers "Option A" pattern. It is still *atomic across several aggregates*, which is a deliberate choice for a single-database context.
 - **Post-commit handlers** run after the commit on a best-effort basis.
-- **Integration events** go through a transactional **outbox** (`OutboxMessages`, polled every 5 seconds). The transport is a logging placeholder and no producer is wired up yet. Cross-context communication is therefore synchronous HTTP only.
+- **Integration events** go through a transactional **outbox** (`OutboxMessages`). `OutboxPublisherService` sends them to RabbitMQ. Consumers use an inbox for idempotency and a dead-letter queue. See [events and messaging](guide/06-events-and-messaging.md).
 - **Optimistic concurrency** uses PostgreSQL `xmin` as `RowVersion` on every update and delete, and returns HTTP 409 on conflict.
 
 ---
@@ -300,15 +320,17 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
 
 ## 7. Autheo context (generic: authentication)
 
-- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 100k iterations), FullName, `RoleName` (Regular, Repairman, LocationCoordinator or Admin), IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address.
+- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 600 000 iterations, 12-character minimum), FullName, `RoleName` (Regular, Repairman, LocationCoordinator or Admin), IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address.
 - **RefreshToken (AR):** stores only the SHA-256 hash.
   - `Rotate()` links each token to its replacement (`ReplacedByTokenHash`).
   - `Revoke(reuseDetected)` is idempotent and keeps the original audit fields.
   - **Reuse detection:** presenting a revoked token revokes every descendant in the chain.
   - Rotation is a conditional update, so two concurrent refreshes cannot fork the chain.
 - **PasswordResetToken:** hashed, valid for 1 hour, single use. Earlier tokens are revoked when a new one is requested. The flow resists account enumeration.
-- **Roles:** the token `role` claim comes from `Users.RoleName` today. ADR 0001 moves the role to the role grants of Identity. Status: decided, not yet implemented. After the migration, `RoleName` is removed and registration assigns no grant. See [ADR 0001](docs/adr/0001-iam-authority.md).
+- **Roles:** the token `role` claim comes from `Users.RoleName` today. ADR 0001 moves the role to the role grants of Identity. Status: the Autheo side is implemented behind `Identity:UseRoleGrants`, off by default; the Identity endpoint is not implemented yet. After the migration, `RoleName` is removed and registration assigns no grant. See [ADR 0001](docs/adr/0001-iam-authority.md).
 - **Published Language:** the JWT contract (see §3).
+- **Lockout:** 5 failed sign-ins within 15 minutes lock the account for 15 minutes. The counter is in `login_attempts`.
+- **Community of the token:** the latest joined and not-left row of `community_memberships`. No row gives a token without `community_id`, and the services return 403.
 
 ## 8. Identity context (generic: profile and administration)
 
@@ -351,9 +373,9 @@ How far each context follows these rules today:
 
 | Context | State |
 |---|---|
-| Support | Filters by tenant, but a missing claim falls back to community 1 (breaks rule 2) |
+| Support | Filters by tenant and returns 403 when the claim is missing (community-1 fallback removed) |
 | Soup Kitchen | Reads are scoped in the uncommitted work. The update path breaks rules 3 and 4. |
-| Tool Library | `CommunityId` is stored, but commands default it to 1 and nothing filters by it |
+| Tool Library | Every read and write is scoped by tenant through `ITenantContext`; a missing claim returns 403 |
 
 ### 10.2 Authorisation as a domain concept
 Permissions are expressed in the ubiquitous language rather than as role names:
@@ -404,9 +426,9 @@ A role grant is (`sub`, community, role). The permissions in a token are the uni
 
 ## 12. Where the model should go next (DDD view only)
 
-1. **Close the circulation loop.** `ToolReturnedEvent` should end the active `Loan` and calculate its fine. Make `Banned` truly terminal. Move the loanability checks from `LoanToolCommandHandler` into the domain (for example a `CheckoutService` that takes Member, InventoryItem and Policy).
+1. **Close the circulation loop.** `ToolReturnedEvent` should end the active `Loan` and calculate its fine. Make `Banned` truly terminal. Move the loanability checks from `LoanToolCommandHandler` into the domain (for example a `CheckoutService` that takes Member, InventoryItem and Policy). **Done (Dec 2026):** a return ends the loan and calculates the fine, and fines go to the `FineAccount` ledger.
 2. **Make Policy a real circulation rule.** Key it on *(location, member category, tool type)*. Use it for reservation expiry, renewal holds (no renewal when someone is queued) and per-member item limits.
-3. **Add a Notifications context** that consumes `NextInLine`, `PickupReminder`, `ReturnReminder` and `LoanOverdue` through the outbox. This gives the outbox its first real producer and consumer.
+3. **Add a Notifications context** that consumes `NextInLine`, `PickupReminder`, `ReturnReminder` and `LoanOverdue` through the outbox. This gives the outbox its first real producer and consumer. **Partly done:** tool-lib now publishes the two reminder events; no consumer exists yet.
 4. **Guard the supporting state machines** (Community, Event, Guest, Volunteer), and enforce event capacity inside the `Event` aggregate.
 5. **Make tenancy part of the model.** The tenant should be an immutable property of an aggregate, set by its factory from the token and never changed by an update. Add a repository-level tenant filter.
 6. **Unify IAM.** Decided: Identity is the role authority, and Autheo queries it at token issue. Role grants are community-scoped. See [ADR 0001](docs/adr/0001-iam-authority.md). Revisit an event-fed projection in Autheo when the outbox has its first consumer.
@@ -471,3 +493,11 @@ No integration event is published in this version.
 - Keystone strategies, pages 201 to 207 (chapter 8): https://cirl.etoncollege.com/?p=1136
 - Calibration: chapter 5, "Avoid Illusions of Knowing".
 - Not from the book: the Leitner interval numbers (1, 2, 4, 8 and 16 days) and the domain-driven design in this section.
+
+## Sources (update of 2026-12-21)
+
+- tsqr-tool-lib pull requests: #100, #103, #112, #116, #128, #131, #144, #150, #155, #158, #161, #162.
+- tsqr-autheo pull requests: #49, #69, #78, #86, #87.
+- tsqr-common pull requests: #47, #61, #64, #67, #70, #74, #77.
+- tsqr-support pull requests: #37, #49.
+- Checked against the code on `develop` on 2026-12-21.
