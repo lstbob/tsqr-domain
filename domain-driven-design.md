@@ -92,7 +92,7 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | Autheo → Learning | **Conformist** | Learning takes the `sub` and `community_id` claims as given. Learning has no other dependency on another context. |
 | Communities → Autheo | **Published Language** (planned producer) | Autheo keeps its own `community_memberships` table and consumes `MemberJoinedCommunity` and `MemberLeftCommunity` (`tsqr-autheo.community-membership`). No service publishes these events yet; the deploy scripts fill the table. Autheo no longer calls the Tool Library for the community. |
 | Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Autheo side implemented behind `Identity:UseRoleGrants` (off by default, ADR 0001); the Identity endpoint is not implemented yet: `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
-| Autheo ← Identity | **Customer/Supplier** (Autheo is the supplier) | Identity runs the email-change confirmation, then calls Autheo's internal `change-email`. Autheo owns credentials and email. |
+| Autheo ← Identity | **Customer/Supplier** (Autheo is the supplier) | Identity runs the email-change confirmation, then calls Autheo's internal `change-email`. Autheo owns credentials and email today. Decided, not yet implemented: Identity owns the email, and Autheo keeps a copy from the event `UserEmailChanged`. See [ADR 0002](docs/adr/0002-identity-owns-email.md). |
 | Communities → others | **Separate Ways (implicit reference)** | `CommunityId` appears in every tenant-scoped aggregate as an opaque `int`, but nothing checks it against Communities at runtime. |
 | Tool Library internal: auth subject ↔ Member | **Anti-Corruption Layer** | The `MemberAccounts` table maps the external `sub` (UUID) to the local `MemberId` (int), through `CurrentMemberResolver`. |
 | All contexts | **Shared Kernel** | `tsqr-common` (NuGet `TSQR.Common` 1.3.0 and `TSQR.Common.WebApi` 1.2.0). |
@@ -320,7 +320,7 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
 
 ## 7. Autheo context (generic: authentication)
 
-- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 600 000 iterations, 12-character minimum), FullName, `RoleName` (Regular, Repairman, LocationCoordinator or Admin), IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address.
+- **User (AR):** Email, PasswordHash (PBKDF2-SHA256, 600 000 iterations, 12-character minimum), FullName, `RoleName` (Regular, Repairman, LocationCoordinator or Admin), IsActive, email confirmation, and `xmin` RowVersion. It has a validating `Create`. `ChangeEmail` is the only way to change the email address. After [ADR 0002](docs/adr/0002-identity-owns-email.md), the email is a copy that changes only from an event of Identity.
 - **RefreshToken (AR):** stores only the SHA-256 hash.
   - `Rotate()` links each token to its replacement (`ReplacedByTokenHash`).
   - `Revoke(reuseDetected)` is idempotent and keeps the original audit fields.
@@ -340,7 +340,7 @@ Community (AR) ── NeighbourhoodId, Name, Slug, Description, ContactEmail, Co
   - **suspension** (`Suspend(until ≤ 365 days, reason, by)` and `Reinstate(by)`);
   - soft delete.
 - **Role (AR):** a name plus a set of permission strings, stored in `roles_permissions`. A role grant is (`sub`, community, role). `user_roles` carries a community id (null for a platform grant) and is the role-grant store. See [ADR 0001](docs/adr/0001-iam-authority.md).
-- **PendingEmailChange:** a hashed token with a 24-hour lifetime. On confirmation, Identity calls Autheo.
+- **PendingEmailChange:** a hashed token with a 24-hour lifetime. On confirmation, Identity calls Autheo. [ADR 0002](docs/adr/0002-identity-owns-email.md) replaces the call with an event (not yet implemented).
 - *Model tensions:*
   - Two IAM models exist side by side today. Identity is the one authority. Autheo reads grants and suspension from Identity at token issue. Status: decided, not yet implemented. See [ADR 0001](docs/adr/0001-iam-authority.md).
   - Profile updates create a new object and upsert it, so the aggregate is not reloaded.
