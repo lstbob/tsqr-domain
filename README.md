@@ -8,6 +8,7 @@ This repository holds the product, Domain-Driven Design (DDD) and audit document
 | [`domain-driven-design.md`](domain-driven-design.md) | Subdomains, bounded contexts, aggregates, state machines, domain events and the ubiquitous language. |
 | [`townsquare.md`](townsquare.md) | The product, its users, the roles and the known problems. |
 | [`docs/adr/0001-iam-authority.md`](docs/adr/0001-iam-authority.md) | Architecture decision: Identity is the one authority for roles. |
+| [`docs/adr/0002-identity-owns-email.md`](docs/adr/0002-identity-owns-email.md) | Architecture decision (proposed): Identity owns the email, and Autheo keeps a copy from events. |
 | [`thegoodandthebad.md`](thegoodandthebad.md) | Historical audit, describes the code at its date. |
 | [`thegoodandthebad-v2.md`](thegoodandthebad-v2.md) | Historical audit, describes the code at its date. |
 | [`thegoodandthebad-v3.md`](thegoodandthebad-v3.md) | Historical audit, describes the code at its date. |
