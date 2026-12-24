@@ -116,7 +116,7 @@ ADR 0001 (Architecture Decision Record) decides that Identity is the one Identit
 
 Autheo owns the email today, and Identity runs the email change. After the confirmation, Identity calls the internal endpoint `change-email` of Autheo with its own service credential.
 
-[ADR 0002](../docs/adr/0002-identity-owns-email.md) changes this: Identity owns the email, and Autheo keeps a copy from events. A new user must confirm the email at registration. Status: decided, not yet implemented.
+[ADR 0002](../docs/adr/0002-identity-owns-email.md) changes this: Identity owns the email, and Autheo keeps a copy from events. A new user sets the password from a link in an email, which also confirms the address. Status: decided, not yet implemented.
 
 ## Gateway rules
 
