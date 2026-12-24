@@ -49,6 +49,10 @@ A consumer uses an inbox. The inbox uses the `EventId` to make handling idempote
 | `tool-library.return-reminder` | Tool Library | None yet | Produced | LoanId, ItemId, BorrowerId, DueDate, CommunityId |
 | `MemberJoinedCommunity` | None yet | Autheo (`tsqr-autheo.community-membership`) | Consumer only, no producer yet | Not documented yet |
 | `MemberLeftCommunity` | None yet | Autheo (`tsqr-autheo.community-membership`) | Consumer only, no producer yet | Not documented yet |
+| `UserRegistered` | Autheo (planned) | Identity (planned) | Decided in [ADR 0002](../docs/adr/0002-identity-owns-email.md) | UserId, Email, FullName |
+| `UserEmailChanged` | Identity (planned) | Autheo (planned) | Decided in ADR 0002 | UserId, NewEmail, EmailVersion |
+| `UserNameChanged` | Identity (planned) | Autheo (planned) | Decided in ADR 0002 | UserId, FullName, NameVersion |
+| `UserEmailChangeRejected` | Autheo (planned) | Identity (planned) | Decided in ADR 0002 | UserId, RejectedEmail, EmailVersion |
 
 Each message has an envelope with these fields:
 

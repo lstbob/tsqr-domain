@@ -112,6 +112,12 @@ flowchart LR
 
 ADR 0001 (Architecture Decision Record) decides that Identity is the one Identity and Access Management (IAM) authority. A role grant is a (sub, community, role) record. The ADR file is `tsqr-domain/docs/adr/0001-iam-authority.md`.
 
+## Who owns the email
+
+Autheo owns the email today, and Identity runs the email change. After the confirmation, Identity calls the internal endpoint `change-email` of Autheo with its own service credential.
+
+[ADR 0002](../docs/adr/0002-identity-owns-email.md) changes this: Identity owns the email, and Autheo keeps a copy from events. A new user must confirm the email at registration. Status: decided, not yet implemented.
+
 ## Gateway rules
 
 The gateway denies every route by default. It uses a fallback authorization policy, a rate limiter and a route-contract test. These routes do not need sign-in:
@@ -148,5 +154,6 @@ Next: [04-tool-library.md](04-tool-library.md)
 - `tsqr-tool-lib/src/TSQR.ToolLibrary.WebApi/` (`AccessGuard`)
 - `tsqr-tool-lib` PR #100, #103, #112, #116, #128, #131, #144, #150, #155, #158, #161, #162
 - `tsqr-domain/docs/adr/0001-iam-authority.md`
+- `tsqr-domain/docs/adr/0002-identity-owns-email.md`
 
 Checked against the code on `develop` on 2026-12-21. Diagrams are drawn from the code; the layout is an editorial choice.
