@@ -1,0 +1,13 @@
+name: Tag release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    uses: lstbob/tsqr-deploy/.github/workflows/release-tag.yml@main
