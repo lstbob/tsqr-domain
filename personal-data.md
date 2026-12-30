@@ -31,6 +31,7 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 | `Members.IdentificationType`, `IdentificationReference` | Identity document | Legitimate interest or legal obligation (open decision 1) | Until the access request is decided, then 30 days | Delete the reference. Column encryption is a requirement of the implementation (S-10). |
 | `Members.VerifiedByAdminId` | Link to a person | Legitimate interest | Retention of the Member | Cut the link on erasure of the admin |
 | `MemberAccounts.AuthSubject` | Technical link (`sub`) | Legitimate interest | Retention of the Member | Cut the link so the history stays and the person is not identifiable |
+| `FineLedgerEntries.RecordedBy`, `MaintenanceRecords.CompletedById` | Link (staff) | Legitimate interest | Retention of the record | Replace with the placeholder when the staff member is erased |
 | Loans, reservations (member reference) | Link | Legitimate interest | Retention of the parent record | Member reference points to the anonymised Member |
 | `FineLedgerEntries.Reason` | Free text | Legitimate interest | While a balance is open, then as the Member | Redact on erasure |
 | Maintenance records: `ReportedById`, `Description` | Link, free text | Legitimate interest | Retention of the Tool record | Cut link, redact text |
@@ -47,6 +48,7 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 | `Donations.Notes` | Free text | Legitimate interest | As `DonorName` | Redact |
 | `Volunteers.MemberId`, `VolunteerSubject` | Link (`sub`) | Legitimate interest | Retention of the Event | Cut the link |
 | `Volunteers.Notes` | Free text | Legitimate interest | Retention of the Event | Redact |
+| `Guests.DeletedBy`, `Donations.DeletedBy`, `Volunteers.DeletedBy` | Link (staff) | Legitimate interest | Retention of the row | Replace with the placeholder |
 
 `Events.Location` is free text about a place and is not personal data.
 
@@ -74,6 +76,7 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 | `LockedBy`, `CreatedBy`, `UpdatedBy`, `DeletedBy` | Link (`sub` or name) | Legitimate interest | Retention of the row | Replace with the placeholder |
 | `pending_email_changes.NewEmail` | Contact | Contract | Until confirmed or expired (24 hours) | Retention job |
 | `user_roles` | Link (`sub`) | Contract | While the account exists | Deleted with the user |
+| `user_roles.AssignedBy` | Link (staff) | Legitimate interest | Retention of the row | Replace with the placeholder |
 
 ### 2.5 Support
 
@@ -84,6 +87,7 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 | `Tickets.Subject`, `Description`, `Summary` | Free text, may hold personal data | Legitimate interest | As `SubmitterEmail` | An operator redacts on request. The purge removes them. |
 | `ContactMessages.Name`, `Email` | Identifier, contact | Legitimate interest | 24 months after receipt | Anonymise |
 | `ContactMessages.Message` | Free text, may hold personal data | Legitimate interest | As above | Redact, then purge |
+| `Tickets.AssignedTo`, `Tickets.DeletedBy` | Link (staff) | Legitimate interest | Retention of the ticket | Replace with the placeholder |
 | `TeamMembers.Name` | Identifier (staff) | Contract | While the person is on the team | Remove when the staff member leaves |
 
 ### 2.6 Communities
@@ -97,7 +101,9 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 
 | Field | Category | Legal basis | Retention period | Erasure path |
 |---|---|---|---|---|
-| `Decks.OwnerSub` | Link (`sub`) | Contract | While the account exists | `EraseLearnerDataCommand` deletes the decks |
+| `Decks.OwnerSub`, `Cards.OwnerSub`, `Reviews.OwnerSub` | Link (`sub`) | Contract | While the account exists | `EraseLearnerDataCommand` deletes the decks, cards and reviews |
+| `Decks.Name` | Free text | Contract | While the account exists | Delete the deck |
+| `Decks.DeletedBy`, `Cards.DeletedBy` | Link (`sub`) | Contract | While the account exists | Deleted with the rows |
 | `Cards.Cue`, `ExpectedAnswer` | Free text | Contract | While the account exists | Delete the cards |
 | `Reviews.GivenAnswer`, `Confidence`, `ReviewedAt` | Free text, behaviour | Contract | While the account exists | Delete the reviews |
 
@@ -109,11 +115,12 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 | RabbitMQ dead-letter queue | Failed event payloads | 30 days | Queue TTL |
 | Inbox | Processed message ids only | 30 days | Retention job |
 | Application logs | `UserId` only, no email | 30 days | Log rotation |
-| Database backups (`backup` job) | Everything above | 35 days | An erased person returns only if a backup is restored. The restore runbook must re-run the erasure log. |
+| Erasure log (each context, owned by that context) | `sub` or a keyed hash of the matching key, community, context, time. No erased data. | At least the backup window plus 30 days (65 days) | Retention job |
+| Database backups (`backup` job) | Everything above | 35 days | An erased person returns only if a backup is restored. The restore runbook must re-run the erasure log of every context. |
 
 ## 4. Erasure commands
 
-There is one erasure command per context. Each command follows the repository rules: it loads one aggregate, it returns `Result`, it uses `xmin` and returns 409 on conflict, and it is tenant-scoped. The caller needs the new permission `privacy.erase` from the `tsqr-common` catalogue, or is the data subject acting on their own `sub`.
+There is one erasure command per context. Each command follows the repository rules: it changes one root aggregate, and the rest follows through domain events in the same transaction. It returns `Result`, it uses `xmin` and returns 409 on conflict, and it is tenant-scoped. The caller needs the new permission `privacy.erase` from the `tsqr-common` catalogue, or is the data subject acting on their own `sub`.
 
 | Context | Command | Input | Permission | Effect |
 |---|---|---|---|---|
@@ -125,13 +132,15 @@ There is one erasure command per context. Each command follows the repository ru
 | Communities | `EraseCommunityContactCommand` | Community id | `privacy.erase` | Clears `ContactEmail` and `ContactPhone`. |
 | Learning | `EraseLearnerDataCommand` | `sub` | `privacy.erase` or own `sub` | Deletes the decks, cards and reviews of the user. |
 
-Each command raises a `PersonalDataErased` integration event through the outbox. The event holds the `sub` and the community only, never personal data.
+Each command raises a `PersonalDataErased` integration event through the outbox. The event holds the `sub`, the community and, where the data has no `sub`, a keyed hash of the email. It never holds personal data. The bulk commands (`EraseSubmitterCommand` for all tickets of one email, `EraseLearnerDataCommand`) are batch exceptions, like the retention job: they run per aggregate in a loop of transactions and are idempotent.
 
 ## 5. Orchestration across contexts
 
 1. Identity is the authority for the person (ADR 0001 and ADR 0002). It runs `EraseUserProfileCommand` first.
 2. Autheo consumes the event and runs `EraseAccountCommand`. This clears the email copy and the tokens.
-3. The contexts that hold `sub` (Tool Library, Soup Kitchen, Support, Learning) consume the event and run their own command.
+3. The contexts that hold `sub` (Tool Library, Learning, and the Soup Kitchen volunteer links) consume the event and run their own command.
+4. Support matches tickets and contact messages by the keyed email hash in the event, or by `SubmitterMemberId`.
+5. Soup Kitchen Guests and Donations and Communities contact data have no `sub`. An operator with `privacy.erase` runs `ErasePersonCommand` or `EraseCommunityContactCommand` on request. They are not part of the automatic step.
 
 The erasure is complete only when every context has confirmed. If a context is down, the event waits in the outbox. The audit trail records who erased, when, and in which context. It does not record the erased data.
 
@@ -143,7 +152,7 @@ Each context runs one scheduled job that applies the periods in section 2. The j
 
 1. Is the legal basis for identification references legitimate interest or legal obligation?
 2. Does the Tool Library keep a pseudonymous Member row for fines?
-3. Who may request an erasure for a Guest who has no account?
+3. Who may request an erasure for a Guest or donor who has no account, and how is the person matched (name and contact are free text)?
 4. Do identification references move to a document store?
 
 ## 8. Follow-up implementation issues
