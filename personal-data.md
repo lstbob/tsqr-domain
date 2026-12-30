@@ -120,14 +120,17 @@ Columns: field, category, legal basis, retention period, erasure path. All value
 
 ## 4. Erasure commands
 
-There is one erasure command per context. Each command follows the repository rules: it changes one root aggregate, and the rest follows through domain events in the same transaction. It returns `Result`, it uses `xmin` and returns 409 on conflict, and it is tenant-scoped. The caller needs the new permission `privacy.erase` from the `tsqr-common` catalogue, or is the data subject acting on their own `sub`.
+There is one erasure command per context. Each command follows the repository rules: it changes one root aggregate, and the rest follows through domain events in the same transaction. It returns `Result`, it uses `xmin` and returns 409 on conflict, and it is tenant-scoped. Authorisation has two levels:
+
+- Tenant-local data (Tool Library, Soup Kitchen, Support, Learning, Communities) is erased by a caller whose `community_id` claim matches the data and who holds the new permission `privacy.erase` from the `tsqr-common` catalogue, or by the data subject acting on their own `sub`. The target `sub` must have a membership in the caller's community.
+- The global account and profile (Autheo, Identity) is erased only by the data subject's own `sub`, or by a caller with the platform-level permission `privacy.erase.global`. Community admins do not hold it.
 
 | Context | Command | Input | Permission | Effect |
 |---|---|---|---|---|
 | Tool Library | `EraseMemberCommand` | `MemberId` | `privacy.erase` or the member's own `sub` | Anonymises the Member (Tool Library) fields, deletes the identification reference, cuts `MemberAccounts.AuthSubject`. |
 | Soup Kitchen | `ErasePersonCommand` | Event id and a Guest or Donation reference | `privacy.erase` | Anonymises the Guest or the Donation `DonorName` inside the Event aggregate. |
-| Autheo | `EraseAccountCommand` | `sub` | `privacy.erase` or own `sub` | Deletes or anonymises the user, revokes and deletes tokens, removes the email copy. |
-| Identity | `EraseUserProfileCommand` | `sub` | `privacy.erase` or own `sub` | Anonymises the profile, deletes the avatar file, replaces audit columns, and starts the orchestration. |
+| Autheo | `EraseAccountCommand` | `sub` | `privacy.erase.global` or own `sub` | Deletes or anonymises the user, revokes and deletes tokens, removes the email copy. |
+| Identity | `EraseUserProfileCommand` | `sub` | `privacy.erase.global` or own `sub` | Anonymises the profile, deletes the avatar file, replaces audit columns, and starts the orchestration. |
 | Support | `EraseSubmitterCommand` | Ticket id or submitter email | `privacy.erase` | Anonymises the submitter fields and redacts the free text. |
 | Communities | `EraseCommunityContactCommand` | Community id | `privacy.erase` | Clears `ContactEmail` and `ContactPhone`. |
 | Learning | `EraseLearnerDataCommand` | `sub` | `privacy.erase` or own `sub` | Deletes the decks, cards and reviews of the user. |
@@ -135,6 +138,8 @@ There is one erasure command per context. Each command follows the repository ru
 Each command raises a `PersonalDataErased` integration event through the outbox. The event holds the `sub`, the community and, where the data has no `sub`, a keyed hash of the email. It never holds personal data. The bulk commands (`EraseSubmitterCommand` for all tickets of one email, `EraseLearnerDataCommand`) are batch exceptions, like the retention job: they run per aggregate in a loop of transactions and are idempotent.
 
 ## 5. Orchestration across contexts
+
+Consumers run the erasure as a system principal. They accept `PersonalDataErased` only from the trusted outbox publisher, through authenticated broker credentials. They validate the `community` field and filter every erasure by it. Each erasure is idempotent and is written to the erasure log.
 
 1. Identity is the authority for the person (ADR 0001 and ADR 0002). It runs `EraseUserProfileCommand` first.
 2. Autheo consumes the event and runs `EraseAccountCommand`. This clears the email copy and the tokens.
