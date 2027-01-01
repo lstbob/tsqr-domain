@@ -53,7 +53,7 @@ We choose option B1. The pattern is Customer/Supplier between each service (cust
 - A name is unique. A second owner for an existing name is refused with HTTP 409.
 - `identity` registers its own permissions in process.
 - If `identity` is down, the service still starts and retries in the background. Enforcement uses the constants and the `permission` claim, not the catalogue.
-- The shared key cannot prove which service calls. The rule "a name has one owner" limits the damage. A per-service credential is part of the work in ADR 0002 (step 3).
+- The shared key cannot prove which service calls. The rule "a name has one owner" limits the damage. ADR 0002 step 3 covers RabbitMQ users only, so it does not close this gap. A per-service credential for internal HTTP calls is separate work (see Follow-ups).
 - We revisit B2 when `identity` is connected to the broker. An event `PermissionsRegistered` can then replace the call.
 
 ## Admin UI
@@ -89,7 +89,7 @@ The JWT contract does not change.
 
 - The catalogue is data in `identity` and can lag behind the code until a service starts.
 - Every service has a startup call to `identity`.
-- Until per-service credentials exist, any holder of the shared key can register a name that has no owner yet.
+- Until per-service internal API credentials exist, any holder of the shared key can register a name that has no owner yet.
 
 ## Follow-ups
 
@@ -97,6 +97,7 @@ Each item is a separate issue. None is part of the pull request for this ADR.
 
 - `tsqr-deploy`: script `NN-identity-permission-catalogue.sql` (table and seed), and the upgrade list in the README.
 - `tsqr-identity`: the catalogue table and repository, the internal register endpoint, `GET /api/permissions`, validation when a permission is added to a role, and registration of its own permissions.
+- `tsqr-deploy` and `tsqr-identity`: a per-service internal API key or service token for internal HTTP calls. `identity` derives the owner context from it and ignores the service name in the body. Until this ships, the gap in the Registration contract stays open.
 - `tsqr-common`: a startup registration helper, and `Permissions.All` removed in a major version after every service has moved.
 - `tsqr-tool-lib`, `tsqr-soup-kitchen`, `tsqr-learning`, `tsqr-communities`, `tsqr-support`: own constants, registration at startup and the package update. One issue for each repo. Soup Kitchen also gets the permissions it lacks today.
 - `tsqr-gateway`: the route for `/api/permissions`.
