@@ -32,6 +32,7 @@ This page defines the terms of the TownSquare domain. Each term names its contex
 | Repairman | Shared | A role that operates tools. It can mark repairs and confirm pickups. |
 | Reservation | Tool Library | A place in the queue for one item. Its status is Pending, Confirmed, Active, Cancelled or Completed. |
 | Role | Identity, Autheo | A name with a set of permissions. The roles are Admin, LocationCoordinator, Repairman and Regular. |
+| Permission catalogue | Identity | The list of known permission strings. Each context owns its names and registers them with Identity. Decided, not yet implemented. See [ADR 0003](../docs/adr/0003-permission-catalogue-ownership.md). |
 | Role grant | Identity, Autheo | A grant of a role to a user in one community: `sub`, community and role. The Identity endpoint is not implemented yet. See [ADR 0001](../docs/adr/0001-iam-authority.md). |
 | Scarcity | Tool Library | The scarcity level of a tool at one location. The tools API sets and removes it. |
 | `sub` | Shared | The canonical user id in the token. It is a UUID. It is the same in every service. |

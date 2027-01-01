@@ -9,6 +9,7 @@ This repository holds the product, Domain-Driven Design (DDD) and audit document
 | [`townsquare.md`](townsquare.md) | The product, its users, the roles and the known problems. |
 | [`docs/adr/0001-iam-authority.md`](docs/adr/0001-iam-authority.md) | Architecture decision: Identity is the one authority for roles. |
 | [`docs/adr/0002-identity-owns-email.md`](docs/adr/0002-identity-owns-email.md) | Architecture decision: Identity owns the email, and Autheo keeps a copy from events. |
+| [`docs/adr/0003-permission-catalogue-ownership.md`](docs/adr/0003-permission-catalogue-ownership.md) | Architecture decision: each context owns its permission names, and Identity stores the catalogue. Amends ADR 0001. |
 | [`personal-data.md`](personal-data.md) | Personal-data inventory with legal basis, retention and erasure rules per context. |
 | [`thegoodandthebad.md`](thegoodandthebad.md) | Historical audit, describes the code at its date. |
 | [`thegoodandthebad-v2.md`](thegoodandthebad-v2.md) | Historical audit, describes the code at its date. |
