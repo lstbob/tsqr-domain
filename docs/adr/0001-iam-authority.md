@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-12
 - **Issue:** tsqr-domain#7 (part of #3)
+- **Amended by:** [ADR 0003](0003-permission-catalogue-ownership.md) (location of the permission catalogue)
 
 ## Context
 
@@ -72,7 +73,7 @@ A role grant is the triple (user `sub`, community id, role).
 |---|---|
 | `autheo` `RoleName` | Removed from `User` after the migration. `autheo` keeps credentials only. Registration assigns no grant. |
 | `identity` `Role`, `roles_permissions`, `user_roles` | Kept and extended. `user_roles` carries `community_id`. It is the role-grant store. |
-| Static `RolePermissions` in `tsqr-common` | Becomes seed data that creates the default roles in `identity`. It leaves the runtime path. The S-2 fallback in `PermissionAuthorizationHandler` has two steps. Step 1 is a precondition of tsqr-autheo#26: if the token has any `permission[]` claim, the handler ignores the role map. Step 2 removes the fallback after one refresh-token lifetime (7 days). The permission catalogue (`Permissions.All`) stays in `tsqr-common`. |
+| Static `RolePermissions` in `tsqr-common` | Becomes seed data that creates the default roles in `identity`. It leaves the runtime path. The S-2 fallback in `PermissionAuthorizationHandler` has two steps. Step 1 is a precondition of tsqr-autheo#26: if the token has any `permission[]` claim, the handler ignores the role map. Step 2 removes the fallback after one refresh-token lifetime (7 days). The location of the permission catalogue is decided in [ADR 0003](0003-permission-catalogue-ownership.md). |
 | Tool-lib `MembershipType` | Stays in the Tool Library. It is a member category for circulation policy, not an access role. `MemberVerificationService.CanVerifyMember` checks a permission from the token (for example `members.manage`), not the membership type. |
 
 ### Migration
@@ -88,7 +89,7 @@ The backfill must finish before the S-2 fallback is removed and before autheo#26
 
 A grant is bound to one community. The token of a coordinator of community A carries `community_id` A. Its permissions come from the grant of community A only.
 
-The communities service allows an update if (target id equals the `community_id` claim AND the token has `communities.manage`) OR the token has `platform.communities.manage`. Only a platform grant can carry `platform.communities.manage`, so a coordinator edits only the own community. A platform `Admin` edits any community. The check uses permissions only, never the role claim (tsqr-communities#29). `platform.communities.manage` is added to the catalogue in `tsqr-common`.
+The communities service allows an update if (target id equals the `community_id` claim AND the token has `communities.manage`) OR the token has `platform.communities.manage`. Only a platform grant can carry `platform.communities.manage`, so a coordinator edits only the own community. A platform `Admin` edits any community. The check uses permissions only, never the role claim (tsqr-communities#29). `platform.communities.manage` is registered in the permission catalogue of `identity` ([ADR 0003](0003-permission-catalogue-ownership.md)).
 
 ## Consequences
 
@@ -110,7 +111,8 @@ Each item is a separate issue. None is part of the pull request for this ADR.
 
 - tsqr-autheo#26: token permissions from the grants of `identity`.
 - `identity`: the grants endpoint and the migration script.
-- `tsqr-common`: add `platform.communities.manage` to the catalogue, implement S-2 step 1, then S-2 step 2, and increase the package version.
+- `tsqr-common`: implement S-2 step 1, then S-2 step 2, and increase the package version.
+- `identity` and `tsqr-communities`: register `platform.communities.manage` in the catalogue ([ADR 0003](0003-permission-catalogue-ownership.md)).
 - tsqr-communities#29: allow an update by the rule in the section "Root cause of V3-7".
 - Tool Library: `CanVerifyMember` by permission.
 - `autheo`: suspension check at token issue.

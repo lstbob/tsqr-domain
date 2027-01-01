@@ -90,7 +90,7 @@ Each update and delete uses the PostgreSQL `xmin` system column as the row versi
 
 | Package | Content |
 |---|---|
-| `TSQR.Common` | Entity, value object, aggregate root, typed ids, Result types, permission catalogue, messaging contracts |
+| `TSQR.Common` | Entity, value object, aggregate root, typed ids, Result types, permission catalogue (moves to Identity, see [ADR 0003](../docs/adr/0003-permission-catalogue-ownership.md)), messaging contracts |
 | `TSQR.Common.WebApi` | JWT validation, `ITenantContext`, permission authorization, Result-to-HTTP mapping |
 | `TSQR.Common.Messaging.RabbitMq` | Transport, consumer with inbox and dead-letter queue |
 | `TSQR.Common.Persistence` | Dapper unit of work, `xmin` repository, `ConcurrencyConflictException` |
