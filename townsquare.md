@@ -167,7 +167,7 @@ Guest and donor data is sensitive, because it shows who in the neighbourhood nee
 - **`tsqr-support-ui`** (Angular): the Support Portal. At the moment it is a static mock-up that does not call the API.
 - **`tsqr-gateway`** (YARP): the single entry point. It routes `/api/...` to the right service, checks sign-in, and offers a combined "BFF" dashboard endpoint.
 - **`tsqr-deploy`**: Docker Compose for the whole stack, with one PostgreSQL database per service and shared CI workflows.
-- **`tsqr-common`**: shared building blocks used by all services: results and errors, domain events, outbox messaging, the permission catalogue, and API hosting defaults (problem details, rate limiting, health checks, OpenTelemetry, correlation IDs).
+- **`tsqr-common`**: shared building blocks used by all services: results and errors, domain events, outbox messaging, the permission catalogue (moves to Identity, see [ADR 0003](docs/adr/0003-permission-catalogue-ownership.md)), and API hosting defaults (problem details, rate limiting, health checks, OpenTelemetry, correlation IDs).
 - **`tsqr-sdlc`**: backlog, sprint process and issue definitions. The project is run by one developer in 2-week sprints with a cap of 5 story points.
 - **`tsqr-tempalert`** is **not part of TownSquare**. It is an unrelated embedded-C learning exercise (a simulated temperature sensor).
 

@@ -88,7 +88,7 @@ Most of the modelling effort has gone, correctly, into the core subdomain.
 | Upstream → downstream | DDD pattern | Mechanism |
 |---|---|---|
 | Autheo → all contexts | **Open Host Service + Published Language** | Signed JWT. The contract is in `tsqr-autheo/docs/JWT-CONTRACT.md` and covered by a contract test. |
-| All contexts ← Autheo | **Conformist** | Downstream contexts take `sub`, `role` and `permission` claims as given, and authorise against the shared permission catalogue. |
+| All contexts ← Autheo | **Conformist** | Downstream contexts take `sub`, `role` and `permission` claims as given, and authorise against the permission catalogue. Decided, not yet implemented: the catalogue moves to Identity and each context owns its names (see [ADR 0003](docs/adr/0003-permission-catalogue-ownership.md)). |
 | Autheo → Learning | **Conformist** | Learning takes the `sub` and `community_id` claims as given. Learning has no other dependency on another context. |
 | Communities → Autheo | **Published Language** (planned producer) | Autheo keeps its own `community_memberships` table and consumes `MemberJoinedCommunity` and `MemberLeftCommunity` (`tsqr-autheo.community-membership`). No service publishes these events yet; the deploy scripts fill the table. Autheo no longer calls the Tool Library for the community. |
 | Identity → Autheo | **Customer/Supplier** (Identity is the supplier) | Autheo side implemented behind `Identity:UseRoleGrants` (off by default, ADR 0001); the Identity endpoint is not implemented yet: `GET /internal/users/{sub}/grants` at token issue, with an `X-Internal-Api-Key` header. Identity is the authority for role grants. See [ADR 0001](docs/adr/0001-iam-authority.md). |
@@ -378,6 +378,8 @@ How far each context follows these rules today:
 | Tool Library | Every read and write is scoped by tenant through `ITenantContext`; a missing claim returns 403 |
 
 ### 10.2 Authorisation as a domain concept
+Where the catalogue lives is decided in [ADR 0003](docs/adr/0003-permission-catalogue-ownership.md): each context owns its permission names and registers them with Identity (decided, not yet implemented). Today the list is in `tsqr-common`.
+
 Permissions are expressed in the ubiquitous language rather than as role names:
 
 ```
